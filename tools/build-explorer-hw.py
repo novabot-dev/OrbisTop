@@ -2766,6 +2766,72 @@ revise('desktop.c','''        if (!using_root && enable_launchers)
 # OrbisTop: Windows 11 dark desktop shell. Flat 40 px taskbar with the four-square Start button and
 # the task buttons centred, no sunken clock, and a centred ~360x440 dark Start menu with a clear
 # "Change Wallpaper..." entry opening W304's Desktop background dialog.
+# The styled-button helpers from W179 are no longer called; drop them so -Wunused-function stays quiet.
+revise('systray.c','''/* a button's background from the style: Start as "Start::Button", a window as "TaskBand::Toolbar";
+ * FALSE when the style has no taskbar, and the classic drawing follows */
+static BOOL paint_themed_button( const DRAWITEMSTRUCT *dis, const struct taskbar_button *win, RECT *rect,
+                                 COLORREF *text )
+{
+    BOOL pressed = (dis->itemState & ODS_SELECTED) != 0;
+    int state;
+    HTHEME theme;
+
+    if (!taskbar_theme) return FALSE;
+    if (!GetPropW( dis->hwndItem, L"OrbisTaskbarTheme" ))
+    {
+        /* once per button: SetWindowTheme sends the button WM_THEMECHANGED, which repaints it */
+        SetPropW( dis->hwndItem, L"OrbisTaskbarTheme", (HANDLE)1 );
+        pSetWindowTheme( dis->hwndItem, win->hwnd ? L"TaskBand" : L"Start", NULL );
+    }
+    if (!(theme = pOpenThemeData( dis->hwndItem, win->hwnd ? L"Toolbar" : L"Button" ))) return FALSE;
+    state = pressed ? BUTTON_PRESSED : (win->hwnd && win->active) ? TOOLBAR_CHECKED : BUTTON_NORMAL;
+    pDrawThemeBackground( theme, dis->hDC, 1, state, rect, NULL );
+    if (FAILED(pGetThemeColor( theme, 1, state, PROPERTY_TEXTCOLOR, text ))) *text = taskbar_text;
+    pCloseThemeData( theme );
+    return TRUE;
+}
+
+/* a window's button on a styled taskbar: its small icon and title, without messages to its thread */
+static void paint_themed_window_button( HDC hdc, const RECT *rect, const struct taskbar_button *win, COLORREF colour )
+{
+    int size = GetSystemMetrics( SM_CXSMICON );
+    HICON icon = (HICON)GetClassLongPtrW( win->hwnd, GCLP_HICONSM );
+    HGDIOBJ old_font = SelectObject( hdc, GetStockObject( DEFAULT_GUI_FONT ));
+    WCHAR title[256];
+    RECT text = *rect;
+
+    if (!icon) icon = (HICON)GetClassLongPtrW( win->hwnd, GCLP_HICON );
+    if (icon) DrawIconEx( hdc, text.left + 4, (text.top + text.bottom - size) / 2, icon, size, size, 0, NULL, DI_NORMAL );
+    text.left += size + 8;
+    text.right -= 4;
+    InternalGetWindowText( win->hwnd, title, ARRAY_SIZE(title) );
+    SetBkMode( hdc, TRANSPARENT );
+    SetTextColor( hdc, colour );
+    DrawTextW( hdc, title, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX );
+    SelectObject( hdc, old_font );
+}
+
+/* Start's label on a styled taskbar: bold italic, as XP's */
+static void paint_themed_start_label( HDC hdc, RECT *rect, const WCHAR *label, COLORREF colour )
+{
+    LOGFONTW font;
+    HFONT bold;
+    HGDIOBJ old_font;
+
+    GetObjectW( GetStockObject( DEFAULT_GUI_FONT ), sizeof(font), &font );
+    font.lfWeight = FW_BOLD;
+    font.lfItalic = TRUE;
+    font.lfHeight = font.lfHeight < 0 ? font.lfHeight - 2 : font.lfHeight + 2;
+    bold = CreateFontIndirectW( &font );
+    old_font = SelectObject( hdc, bold );
+    SetBkMode( hdc, TRANSPARENT );
+    SetTextColor( hdc, colour );
+    DrawTextW( hdc, label, -1, rect, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX );
+    SelectObject( hdc, old_font );
+    DeleteObject( bold );
+}
+
+''','','Remove unused W179 styled-button helpers.')
 revise('systray.c','''static void sync_taskbar_buttons(void)
 {
     struct taskbar_button *win;
@@ -2936,8 +3002,6 @@ revise('systray.c','''    themed = paint_themed_button( dis, win, &rect, &themed
         if (themed) paint_themed_start_label( dis->hDC, &text, start_label, themed_text );
         else DrawCaptionTempW( 0, dis->hDC, &text, 0, 0, start_label, flags | DC_INBUTTON );
     }''','''    /* OrbisTop: flat Windows 11 buttons, independent of the visual style */
-    themed_text = 0;
-    themed = FALSE;
     {
         RECT accent = rect;
 
@@ -2975,6 +3039,19 @@ revise('systray.c','''    themed = paint_themed_button( dis, win, &rect, &themed
             }
         DeleteObject( brush );
     }''','Flat buttons and four-square Windows 11 Start glyph.')
+revise('systray.c','''    UINT flags = DC_TEXT;
+    struct taskbar_button *win = find_taskbar_button( LongToHandle( dis->CtlID ));
+    COLORREF themed_text;
+    BOOL themed;
+
+    if (!win) return;
+    GetClientRect( dis->hwndItem, &rect );
+    /* OrbisTop: flat Windows 11 buttons, independent of the visual style */''','''    UINT flags = DC_TEXT;
+    struct taskbar_button *win = find_taskbar_button( LongToHandle( dis->CtlID ));
+
+    if (!win) return;
+    GetClientRect( dis->hwndItem, &rect );
+    /* OrbisTop: flat Windows 11 buttons, independent of the visual style */''','No unused theme variables in paint_taskbar_button.')
 
 revise('desktop.c','static void orbis_background_dialog( HWND panel )','void orbis_background_dialog( HWND panel )','Expose the Desktop background dialog to the Start menu.')
 revise('startmenu.c','#define MENU_ID_BIGPICTURE 6\n','#define MENU_ID_BIGPICTURE 6\n#define MENU_ID_WALLPAPER 7\n\nvoid orbis_background_dialog( HWND panel );  /* desktop.c, W304 */\n','Wallpaper item id and dialog declaration.')
@@ -2989,6 +3066,7 @@ static WCHAR *start_padded_label( const WCHAR *label )
     WCHAR *out;
     int len, need;
 
+    if (!label) return NULL;
     len = lstrlenW( label );
     if (!(out = malloc( (len + ARRAY_SIZE(spaces)) * sizeof(WCHAR) ))) return NULL;
     lstrcpyW( out, label );

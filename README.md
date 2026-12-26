@@ -23,6 +23,15 @@ and runs console32-bare.exe with the translator as its WoW64 provider (increment
 the official emulator remains blocked in that historical campaign. Later validation
 on physical PS4 hardware is detailed below.
 
+## OrbisTop
+
+This public fork is based on OrbisDesk 04.68 with input and desktop UI changes:
+
+- **Dark Windows 11-style shell:** 40 px centred taskbar with a four-square Start button and a flat right clock, 30 px flat titlebars, dark 360x440 Start menu, dark gradient-and-grid wallpaper, and ClearType sans-serif text.
+- **Change the wallpaper:** Start > **Change Wallpaper...**, or right-click the empty desktop > **Desktop background...**. Pick one of the built-in BMPs (1280x720 or 1920x1080) or browse for your own image, then preview, choose a position and press Apply.
+- **USB input:** 125 Hz mouse polling (32 samples per poll) and USB keyboard support, including composite and Hall-Effect boards, plus the upstream input-freeze fixes.
+- **Cloud builds:** `.github/workflows/build-pkg.yml` builds the `.pkg` in GitHub Actions with the pinned Linux/OpenOrbis environment (run manually by the repository owner).
+
 ## Features
 
 - **Customizable Windows desktop:** Start menu, windows, shortcuts and taskbar, with Aero, Luna and Noir themes.

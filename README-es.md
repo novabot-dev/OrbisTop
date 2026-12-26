@@ -15,6 +15,15 @@ Comunidad: únete al [Discord de Playden](https://discord.gg/wd8UjExpPA) y busca
 
 Base experimental para portar prospero-win a PS4 y medir sus requisitos en shadPS4. **Ya ejecuta un EXE PE32 que llama a una DLL propia por su IAT en el fork local de shadPS4**, con retorno 42 y relocaciones verificadas. El ELF incorpora el traductor x86 real de prospero-win y adaptadores de memoria, TLS y proceso para PS4. Se compilan DLL PE32 reales de Wine. En el fork Linux, Wine arranca dentro del proceso y ejecuta console32-bare.exe con el traductor como proveedor WoW64 (incremento 23); el oficial sigue bloqueado en esa campaña histórica. Ya hay validación posterior en PS4 real, detallada a continuación.
 
+## OrbisTop
+
+Este fork público se basa en OrbisDesk 04.68 con cambios de entrada y de interfaz:
+
+- **Escritorio oscuro estilo Windows 11:** barra de tareas de 40 px centrada con botón Inicio de cuatro cuadrados y reloj plano a la derecha, títulos planos de 30 px, menú Inicio oscuro de 360x440, fondo oscuro con degradado y cuadrícula, y texto sans-serif con ClearType.
+- **Cambiar el fondo:** Inicio > **Change Wallpaper...**, o clic derecho en el escritorio vacío > **Desktop background...**. Elige uno de los BMP incluidos (1280x720 o 1920x1080) o examina tu propia imagen, previsualiza, elige la posición y pulsa Apply.
+- **Entrada USB:** sondeo del ratón a 125 Hz (32 muestras por sondeo) y soporte de teclado USB, incluidos teclados compuestos y Hall-Effect, además de las correcciones de bloqueo de entrada del proyecto original.
+- **Compilaciones en la nube:** `.github/workflows/build-pkg.yml` genera el `.pkg` en GitHub Actions con el entorno Linux/OpenOrbis fijado (ejecución manual por el propietario del repositorio).
+
 ## Características
 
 - **Escritorio Windows personalizable:** menú Inicio, ventanas, accesos directos y barra de tareas, con temas Aero, Luna y Noir.
