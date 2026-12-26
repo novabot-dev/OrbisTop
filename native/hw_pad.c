@@ -971,7 +971,7 @@ static void open_usb_devices(void)
     if(pad_user>0 && pad_user!=input_user) users[nu++]=pad_user;
     OrbisUserServiceLoginUserIdList list;memset(&list,0,sizeof(list));
     if(!sceUserServiceGetLoginUserIdList(&list)) {
-        for(uint32_t i=0;i<list.num && nu<sizeof(users)/sizeof(users[0])-1;i++) {
+        for(int i=0;i<ORBIS_USER_SERVICE_MAX_LOGIN_USERS && nu<(unsigned)(sizeof(users)/sizeof(users[0])-1);i++) {
             int u=list.userId[i],seen=0;
             for(unsigned j=0;j<nu;j++) seen|=users[j]==u;
             if(u>0 && u!=-1 && !seen) users[nu++]=u;
