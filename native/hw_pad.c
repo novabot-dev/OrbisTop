@@ -76,7 +76,9 @@ static void *symbol(int module,const char *name)
     return address;
 }
 
-enum {QUEUE=512,DEADZONE=24,POLL_US=16000,MOUSE_SAMPLES=16};
+/* OrbisTop: 125 Hz polling with room for 32 mouse reports per poll (a 1000 Hz gaming mouse
+ * sends about 8 reports in 8 ms; 16 samples in 16 ms had no headroom for jitter). */
+enum {QUEUE=512,DEADZONE=24,POLL_US=8000,MOUSE_SAMPLES=32};
 enum {VK_BACK=0x08,VK_TAB=0x09,VK_RETURN=0x0d,VK_SHIFT=0x10,VK_CONTROL=0x11,VK_MENU=0x12,VK_CAPITAL=0x14,
       VK_ESCAPE=0x1b,VK_SPACE=0x20,VK_LEFT=0x25,VK_UP=0x26,VK_RIGHT=0x27,VK_DOWN=0x28,VK_LWIN=0x5b};
 static const struct {uint32_t button,type,code;} pad_map[]={
@@ -100,7 +102,20 @@ static uint32_t hid_to_vk(unsigned usage)
     if(usage>=0x28 && usage<=0x38) return punctuation[usage-0x28];
     if(usage==0x39) return VK_CAPITAL;
     if(usage>=0x3a && usage<=0x45) return 0x70+(usage-0x3a);  /* F1-F12 */
+    if(usage==0x46) return 0x2c;  /* Print Screen */
+    if(usage==0x47) return 0x2d;  /* Scroll Lock */
+    if(usage==0x48) return 0x13;  /* Pause */
     if(usage>=0x49 && usage<=0x52) return navigation[usage-0x49];
+    /* keypad (HID 0x53-0x63): Num Lock, / * - + Enter, 1-9, 0, decimal */
+    if(usage==0x53) return 0x90;
+    if(usage>=0x54 && usage<=0x58) {
+        static const uint8_t keypad_ops[]={0x6f,0x6a,0x6d,0x6b,VK_RETURN};
+        return keypad_ops[usage-0x54];
+    }
+    if(usage>=0x59 && usage<=0x61) return 0x61+(usage-0x59);
+    if(usage==0x62) return 0x60;
+    if(usage==0x63) return 0x6e;  /* decimal / delete */
+    if(usage==0x65) return 0x5d;  /* Applications / context menu */
     return 0;
 }
 static pthread_once_t once=PTHREAD_ONCE_INIT;
@@ -894,8 +909,25 @@ static int poll_mouse(uint32_t *previous,int *moved)
 static int poll_keyboard(uint16_t *held,unsigned *held_count,uint32_t *mods)
 {
     OrbisKeyboardData data;memset(&data,0,sizeof(data));
-    if(keyboard_read(keyboard,&data)) return 0;
-    int changed=0;unsigned n=data.nkeys>32?32:(unsigned)data.nkeys;
+    static unsigned read_failed,state_samples;
+    int read_rc=keyboard_read(keyboard,&data);
+    if(read_rc) {
+        if(read_failed<8 && pw_trace_on()) {
+            ++read_failed;
+            fprintf(stderr,"PWPAD keyboard_read_failed count=%u rc=0x%08x handle=0x%08x\n",read_failed,(unsigned)read_rc,(unsigned)keyboard);
+        }
+        return 0;
+    }
+    /* OpenOrbis's keyboard sample can end the keycode array with a zero terminator;
+     * composite NKRO boards also report nkeys larger than the 32-entry array. */
+    unsigned n=data.nkeys>32?32:(unsigned)data.nkeys;
+    while(n && !data.keycodes[n-1]) --n;
+    if(state_samples<4 && pw_trace_on()) {
+        ++state_samples;
+        fprintf(stderr,"PWPAD keyboard_state sample=%u nkeys=%u keys=%u mods=%u\n",state_samples,
+                (unsigned)data.nkeys,n,(unsigned)data.mods);
+    }
+    int changed=0;
     for(unsigned bit=0;bit<8;bit++) {
         uint32_t now=data.mods&(1u<<bit),before=*mods&(1u<<bit);
         if(now!=before) {push(1,modifier_vk[bit],now!=0,"keyboard");changed=1;}
@@ -922,27 +954,59 @@ static int poll_keyboard(uint16_t *held,unsigned *held_count,uint32_t *mods)
     return changed;
 }
 /* Mouse and keyboard, opened by the input thread on its first poll (W031 showed that
- * loading these modules does not disturb the controller). */
+ * loading these modules does not disturb the controller).
+ * OrbisTop: a USB keyboard (composite / Hall-Effect) may be bound to the foreground user
+ * rather than the initial user, so try foreground, initial, pad and every signed-in user. */
 static void open_usb_devices(void)
 {
+    int users[ORBIS_USER_SERVICE_MAX_LOGIN_USERS+4];unsigned nu=0;
+    /* Not in every SDK's UserService.h: look the symbol up the same way the Home tile
+     * forwarder (native/home_link_forwarder.c) does. */
+    static int32_t (*get_foreground_user)(int32_t *);
+    if(!get_foreground_user)
+        get_foreground_user=symbol(load_library("libSceUserService.sprx",0,0),"sceUserServiceGetForegroundUser");
+    int foreground=-1;
+    if(get_foreground_user && !get_foreground_user(&foreground) && foreground>0 && foreground!=-1) users[nu++]=foreground;
+    if(input_user>0) users[nu++]=input_user;
+    if(pad_user>0 && pad_user!=input_user) users[nu++]=pad_user;
+    OrbisUserServiceLoginUserIdList list;memset(&list,0,sizeof(list));
+    if(!sceUserServiceGetLoginUserIdList(&list)) {
+        for(uint32_t i=0;i<list.num && nu<sizeof(users)/sizeof(users[0])-1;i++) {
+            int u=list.userId[i],seen=0;
+            for(unsigned j=0;j<nu;j++) seen|=users[j]==u;
+            if(u>0 && u!=-1 && !seen) users[nu++]=u;
+        }
+    }
+    users[nu++]=0;  /* last resort */
+
     /* merged: every connected mouse feeds the one handle */
     int module=load_library("libSceMouse.sprx",ORBIS_SYSMODULE_MOUSE,0);
     mouse_init=symbol(module,"sceMouseInit");mouse_open=symbol(module,"sceMouseOpen");mouse_read=symbol(module,"sceMouseRead");
     if(mouse_init && mouse_open && mouse_read) {
         PwMouseOpenParam merged={1,{0}};
         int rc_mouse_init=mouse_init();
-        mouse=mouse_open(input_user,0,0,&merged);
-        fprintf(stderr,"PWBOOT mouse_open init=0x%08x handle=0x%08x\n",(unsigned)rc_mouse_init,(unsigned)mouse);
+        int mouse_user=-1;
+        for(unsigned i=0;i<nu && mouse<0;i++) {
+            mouse=mouse_open(users[i],0,0,&merged);
+            if(mouse>=0) mouse_user=users[i];
+        }
+        fprintf(stderr,"PWBOOT mouse_open init=0x%08x handle=0x%08x user=%d tried=%u\n",
+                (unsigned)rc_mouse_init,(unsigned)mouse,mouse_user,nu);
     }
-    module=load_library("libSceKeyboard.sprx",ORBIS_SYSMODULE_KEYBOARD,0);
-    if(module<0) module=load_library("libSceKeyboard.sprx",ORBIS_SYSMODULE_INTERNAL_KEYBOARD,1);
-    keyboard_init=symbol(module,"sceKeyboardInit");keyboard_open=symbol(module,"sceKeyboardOpen");
-    keyboard_read=symbol(module,"sceKeyboardReadState");
-    if(keyboard_init && keyboard_open && keyboard_read) {
+    for(int attempt=0;attempt<2 && keyboard<0;attempt++) {
+        module=load_library("libSceKeyboard.sprx",attempt?ORBIS_SYSMODULE_INTERNAL_KEYBOARD:ORBIS_SYSMODULE_KEYBOARD,attempt);
+        keyboard_init=symbol(module,"sceKeyboardInit");keyboard_open=symbol(module,"sceKeyboardOpen");
+        keyboard_read=symbol(module,"sceKeyboardReadState");
+        if(!keyboard_init || !keyboard_open || !keyboard_read) continue;
         int rc_keyboard_init=keyboard_init();
-        keyboard=keyboard_open(input_user,0,0,NULL);
-        fprintf(stderr,"PWBOOT keyboard_open init=0x%08x handle=0x%08x\n",(unsigned)rc_keyboard_init,(unsigned)keyboard);
+        for(unsigned i=0;i<nu && keyboard<0;i++) {
+            int rc=keyboard_open(users[i],0,0,NULL);
+            fprintf(stderr,"PWBOOT keyboard_open attempt=%d user=%d init=0x%08x handle=0x%08x\n",
+                    attempt,users[i],(unsigned)rc_keyboard_init,(unsigned)rc);
+            keyboard=rc;
+        }
     }
+    if(keyboard<0) fprintf(stderr,"PWBOOT keyboard_open failed tried=%u users\n",nu);
 }
 /* W059: one wake socket pair per Wine thread. All threads used to register dups of a
  * single socket with the in-process server, which turns a queue's polling off after each
