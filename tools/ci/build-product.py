@@ -62,6 +62,8 @@ def build(version, cache_mode='reuse'):
     python('build-steam-hosted')
     # W292: the extra desktop wallpapers build-wine-hardware stages (generated, no download)
     python('make-wallpaper-set')
+    # OrbisTop: the dark gradient/grid wallpapers (1280x720 default, 1920x1080 option)
+    python('make-wallpaper-dark')
     # zlib for the hardware ELF's link: tools/vk-h0/build-probe.sh makes it locally, the graphics block does not
     step('zlib-ps4', ['bash', ROOT / 'tools/build-zlib-ps4.sh'], env)
     # the separate-process loader (PR #38): build-wine-hardware stages out/process-loader/elfldr.elf, built with the

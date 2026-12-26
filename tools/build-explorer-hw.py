@@ -2763,6 +2763,404 @@ revise('desktop.c','''        if (!using_root && enable_launchers)
         {
             HWND panel = create_desktop_icons();''','Desktop icons only on the shell desktop (Steam Big Picture).')
 
+# OrbisTop: Windows 11 dark desktop shell. Flat 40 px taskbar with the four-square Start button and
+# the task buttons centred, no sunken clock, and a centred ~360x440 dark Start menu with a clear
+# "Change Wallpaper..." entry opening W304's Desktop background dialog.
+revise('systray.c','''static void sync_taskbar_buttons(void)
+{
+    struct taskbar_button *win;
+    int pos = 0, count = 0;
+    int width = taskbar_button_width;
+    int right = tray_width - clock_width - nb_displayed * icon_cx;
+    HWND foreground = GetAncestor( GetForegroundWindow(), GA_ROOTOWNER );
+
+    if (!enable_taskbar) return;
+    if (!IsWindowVisible( tray_window )) return;
+
+    LIST_FOR_EACH_ENTRY( win, &taskbar_buttons, struct taskbar_button, entry )
+    {
+        if (!win->hwnd)  /* start button */
+        {
+            SetWindowPos( win->button, 0, pos, 0, start_button_width, tray_height,
+                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW );
+            pos += start_button_width;
+            continue;
+        }
+        win->active = (win->hwnd == foreground);
+        win->visible = IsWindowVisible( win->hwnd ) && !GetWindow( win->hwnd, GW_OWNER );
+        if (win->visible) count++;
+    }
+
+    /* shrink buttons if space is tight */
+    if (count && (count * width > right - pos))
+        width = max( taskbar_button_width / 4, (right - pos) / count );
+
+    LIST_FOR_EACH_ENTRY( win, &taskbar_buttons, struct taskbar_button, entry )
+    {
+        if (!win->hwnd) continue;  /* start button */
+        if (win->visible && right - pos >= width)
+        {
+            SetWindowPos( win->button, 0, pos, 0, width, tray_height,
+                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW );
+            InvalidateRect( win->button, NULL, TRUE );
+            pos += width;
+        }
+        else SetWindowPos( win->button, 0, 0, 0, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW );
+    }
+}''','''static void sync_taskbar_buttons(void)
+{
+    struct taskbar_button *win;
+    int pos, count = 0, group_width;
+    int width = taskbar_button_width;
+    int right = tray_width - clock_width - nb_displayed * icon_cx - 8;
+    HWND foreground = GetAncestor( GetForegroundWindow(), GA_ROOTOWNER );
+
+    if (!enable_taskbar) return;
+    if (!IsWindowVisible( tray_window )) return;
+    if (right < 0) right = 0;
+
+    LIST_FOR_EACH_ENTRY( win, &taskbar_buttons, struct taskbar_button, entry )
+    {
+        if (!win->hwnd) continue;  /* start button */
+        win->active = (win->hwnd == foreground);
+        win->visible = IsWindowVisible( win->hwnd ) && !GetWindow( win->hwnd, GW_OWNER );
+        if (win->visible) count++;
+    }
+
+    /* shrink buttons if space is tight */
+    if (count && (start_button_width + count * width > right))
+        width = max( taskbar_button_width / 4, (right - start_button_width) / count );
+    group_width = start_button_width + count * width;
+    pos = max( 0, (tray_width - group_width) / 2 );
+    if (pos + group_width > right) pos = max( 0, right - group_width );
+
+    LIST_FOR_EACH_ENTRY( win, &taskbar_buttons, struct taskbar_button, entry )
+    {
+        if (!win->hwnd)  /* start button */
+        {
+            SetWindowPos( win->button, 0, pos, 0, start_button_width, tray_height,
+                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW );
+            pos += start_button_width;
+            continue;
+        }
+        if (win->visible && right - pos >= width)
+        {
+            SetWindowPos( win->button, 0, pos, 0, width, tray_height,
+                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW );
+            InvalidateRect( win->button, NULL, TRUE );
+            pos += width;
+        }
+        else SetWindowPos( win->button, 0, 0, 0, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW );
+    }
+}''','Windows 11 centred Start + window button group, never overlapping tray or clock.')
+revise('systray.c','''    tray_width = GetSystemMetrics( SM_CXSCREEN );
+    tray_height = max( icon_cy, size.cy );
+    start_button_width = size.cx;''','''    tray_width = GetSystemMetrics( SM_CXSCREEN );
+    /* OrbisTop: a fixed 40 px bar, 120 px maximum window button, 48 px square Start button */
+    tray_height = 40;
+    taskbar_button_width = min( taskbar_button_width, 120 );
+    start_button_width = 48;''','40 px taskbar, 48 px Start button.')
+revise('systray.c','''        clock_window = CreateWindowExW( 0, L"Static", NULL, WS_CHILD | SS_CENTER | SS_CENTERIMAGE | SS_SUNKEN,
+                                        0, 0, 0, 0, tray_window, 0, 0, NULL );''','''        clock_window = CreateWindowExW( 0, L"Static", NULL, WS_CHILD | SS_CENTER | SS_CENTERIMAGE,
+                                        0, 0, 0, 0, tray_window, 0, 0, NULL );''','Flat clock without a sunken border.')
+revise('systray.c','''    case WM_CTLCOLORSTATIC:
+        if (taskbar_theme && (HWND)lparam == clock_window)
+        {
+            SetBkColor( (HDC)wparam, taskbar_fill );
+            SetTextColor( (HDC)wparam, taskbar_text );
+            return (LRESULT)taskbar_brush;
+        }
+        break;''','''    case WM_CTLCOLORSTATIC:
+        if ((HWND)lparam == clock_window)
+        {
+            if (taskbar_theme)
+            {
+                SetBkColor( (HDC)wparam, taskbar_fill );
+                SetTextColor( (HDC)wparam, taskbar_text );
+                return (LRESULT)taskbar_brush;
+            }
+            SetBkMode( (HDC)wparam, TRANSPARENT );
+            SetTextColor( (HDC)wparam, GetSysColor( COLOR_BTNTEXT ));
+            return (LRESULT)GetSysColorBrush( COLOR_3DFACE );
+        }
+        break;''','Flat clock text and taskbar background.')
+revise('systray.c','''    themed = paint_themed_button( dis, win, &rect, &themed_text );
+    if (!themed)
+        DrawFrameControl( dis->hDC, &rect, DFC_BUTTON, DFCS_BUTTONPUSH | DFCS_ADJUSTRECT |
+                          ((dis->itemState & ODS_SELECTED) ? DFCS_PUSHED : 0 ));
+    if (win->hwnd && themed)
+        paint_themed_window_button( dis->hDC, &rect, win, themed_text );
+    else if (win->hwnd)
+    {
+        flags |= win->active ? DC_ACTIVE : DC_INBUTTON;
+        DrawCaptionTempW( win->hwnd, dis->hDC, &rect, 0, 0, NULL, flags );
+    }
+    else  /* start button */
+    {
+        /* the app icon (tools/make-app-icon.py): a four-pane window shaped like the console,
+         * on a 256-unit grid; each column first in the light-bar colour, which shows in the
+         * groove between its panes (W170) */
+        static const POINT design[6][4] =
+        {
+            {{48,24}, {80,16}, {80,229}, {48,240}},
+            {{99,16}, {216,42}, {216,224}, {99,229}},
+            {{48,24}, {80,16}, {80,91}, {48,87}},
+            {{48,111}, {80,115}, {80,229}, {48,240}},
+            {{99,16}, {216,42}, {216,109}, {99,94}},
+            {{99,118}, {216,133}, {216,224}, {99,229}}
+        };
+        static const COLORREF colours[6] = { RGB( 0x8f, 0xe0, 0xff ), RGB( 0x8f, 0xe0, 0xff ), RGB( 0x3a, 0x9c, 0xf0 ), RGB( 0x15, 0x5c, 0xb8 ), RGB( 0x4f, 0xb3, 0xff ), RGB( 0x1f, 0x7f, 0xe6 ) };
+        int size = GetSystemMetrics( SM_CXSMICON ), i, j;
+        int x = rect.left + 3, y = (rect.top + rect.bottom - size) / 2;
+        HGDIOBJ old_pen = SelectObject( dis->hDC, GetStockObject( NULL_PEN ));
+        HGDIOBJ old_brush = GetCurrentObject( dis->hDC, OBJ_BRUSH );
+        RECT text = rect;
+
+        for (i = 0; i < ARRAY_SIZE(design); i++)
+        {
+            POINT points[4];
+            HBRUSH brush = CreateSolidBrush( colours[i] );
+
+            for (j = 0; j < 4; j++)
+            {
+                points[j].x = x + design[i][j].x * size / 256;
+                points[j].y = y + design[i][j].y * size / 256;
+            }
+            SelectObject( dis->hDC, brush );
+            Polygon( dis->hDC, points, 4 );
+            SelectObject( dis->hDC, old_brush );
+            DeleteObject( brush );
+        }
+        SelectObject( dis->hDC, old_pen );
+        text.left = x + size + 2;
+        if (themed) paint_themed_start_label( dis->hDC, &text, start_label, themed_text );
+        else DrawCaptionTempW( 0, dis->hDC, &text, 0, 0, start_label, flags | DC_INBUTTON );
+    }''','''    /* OrbisTop: flat Windows 11 buttons, independent of the visual style */
+    themed_text = 0;
+    themed = FALSE;
+    {
+        RECT accent = rect;
+
+        FillRect( dis->hDC, &rect, GetSysColorBrush( COLOR_3DFACE ));
+        if (win->hwnd && win->active)
+        {
+            accent.top = accent.bottom - 2;
+            FillRect( dis->hDC, &accent, GetSysColorBrush( COLOR_HIGHLIGHT ));
+        }
+    }
+    if (win->hwnd)
+    {
+        flags |= win->active ? DC_ACTIVE : DC_INBUTTON;
+        DrawCaptionTempW( win->hwnd, dis->hDC, &rect, 0, 0, NULL, flags );
+    }
+    else  /* Start: the Windows 11 four-square glyph, centred, without a text label */
+    {
+        int side = min( rect.right - rect.left, rect.bottom - rect.top );
+        int square = max( 8, side * 44 / 100 );
+        int gap = max( 2, square / 10 );
+        int total = square * 2 + gap;
+        int x = rect.left + (rect.right - rect.left - total) / 2;
+        int y = rect.top + (rect.bottom - rect.top - total) / 2;
+        HBRUSH brush = CreateSolidBrush( RGB( 0x00, 0x78, 0xd4 ));
+        int i, j;
+
+        for (j = 0; j < 2; j++)
+            for (i = 0; i < 2; i++)
+            {
+                RECT pane;
+
+                SetRect( &pane, x + i * (square + gap), y + j * (square + gap),
+                         x + i * (square + gap) + square, y + j * (square + gap) + square );
+                FillRect( dis->hDC, &pane, brush );
+            }
+        DeleteObject( brush );
+    }''','Flat buttons and four-square Windows 11 Start glyph.')
+
+revise('desktop.c','static void orbis_background_dialog( HWND panel )','void orbis_background_dialog( HWND panel )','Expose the Desktop background dialog to the Start menu.')
+revise('startmenu.c','#define MENU_ID_BIGPICTURE 6\n','#define MENU_ID_BIGPICTURE 6\n#define MENU_ID_WALLPAPER 7\n\nvoid orbis_background_dialog( HWND panel );  /* desktop.c, W304 */\n','Wallpaper item id and dialog declaration.')
+revise('startmenu.c','static struct menu_item root_menu;','''/* OrbisTop: pad menu labels to the menu font width so the Start menu is ~360 px wide */
+static WCHAR *start_padded_label( const WCHAR *label )
+{
+    static const WCHAR spaces[] = L"                                                                ";
+    NONCLIENTMETRICSW ncm;
+    HFONT font, old;
+    HDC hdc;
+    SIZE size, space;
+    WCHAR *out;
+    int len, need;
+
+    len = lstrlenW( label );
+    if (!(out = malloc( (len + ARRAY_SIZE(spaces)) * sizeof(WCHAR) ))) return NULL;
+    lstrcpyW( out, label );
+    ncm.cbSize = sizeof(ncm);
+    if (!SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0 )) return out;
+    if (!(font = CreateFontIndirectW( &ncm.lfMenuFont ))) return out;
+    hdc = GetDC( 0 );
+    old = SelectObject( hdc, font );
+    GetTextExtentPointW( hdc, out, len, &size );
+    GetTextExtentPointW( hdc, spaces, 1, &space );
+    SelectObject( hdc, old );
+    ReleaseDC( 0, hdc );
+    DeleteObject( font );
+    if (space.cx <= 0) return out;
+    need = ( 306 - size.cx ) / space.cx;
+    if (need > 0)
+    {
+        if (need > (int)ARRAY_SIZE(spaces) - 1) need = (int)ARRAY_SIZE(spaces) - 1;
+        memcpy( out + len, spaces, need * sizeof(WCHAR) );
+        out[len + need] = 0;
+    }
+    return out;
+}
+
+static struct menu_item root_menu;''','Menu label padding for the 360 px Start menu.')
+revise('startmenu.c','''    if (!match)
+    {
+        /* no existing item with the same name; just add it */
+        mii.fMask = MIIM_STRING|MIIM_DATA;
+        mii.dwTypeData = item->displayname;''','''    if (!match)
+    {
+        WCHAR *padded = start_padded_label( item->displayname );  /* OrbisTop */
+
+        /* no existing item with the same name; just add it */
+        mii.fMask = MIIM_STRING|MIIM_DATA;
+        mii.dwTypeData = padded ? padded : item->displayname;''','Pad shell entries to the Start menu width.')
+revise('startmenu.c','''        InsertMenuItemW(parent->menuhandle, i, TRUE, &mii);
+
+        list_add_tail(&items, &item->entry);''','''        InsertMenuItemW(parent->menuhandle, i, TRUE, &mii);
+        free( padded );
+
+        list_add_tail(&items, &item->entry);''','Release the padded label after insertion.')
+revise('startmenu.c','''    else if (dis->itemID == MENU_ID_BIGPICTURE)
+    {''','''    else if (dis->itemID == MENU_ID_WALLPAPER)
+    {
+        /* a picture frame with a blue sky and a green hill */
+        brush = CreateSolidBrush( RGB( 0x30, 0x30, 0x30 ));
+        SetRect( &r, x + 1, y + 2, x + size - 1, y + size - 2 );
+        FillRect( dis->hDC, &r, brush );
+        DeleteObject( brush );
+        brush = CreateSolidBrush( RGB( 0x4f, 0xb3, 0xff ));
+        SetRect( &r, x + 3, y + 4, x + size - 3, y + size - 6 );
+        FillRect( dis->hDC, &r, brush );
+        DeleteObject( brush );
+        brush = CreateSolidBrush( RGB( 0x30, 0xb0, 0x50 ));
+        POINT hill[3] = { { x + 3, y + size - 6 }, { middle, y + size / 2 + 1 }, { x + size - 3, y + size - 6 } };
+        HGDIOBJ old_brush = SelectObject( dis->hDC, brush );
+        HGDIOBJ old_pen = SelectObject( dis->hDC, GetStockObject( NULL_PEN ));
+
+        Polygon( dis->hDC, hill, 3 );
+        SelectObject( dis->hDC, old_brush );
+        SelectObject( dis->hDC, old_pen );
+        DeleteObject( brush );
+    }
+    else if (dis->itemID == MENU_ID_BIGPICTURE)
+    {''','Change Wallpaper glyph.')
+revise('startmenu.c','''            else if (mii.wID == MENU_ID_ROOT)  /* W292 */
+                orbis_reset_mode(hwnd);''','''            else if (mii.wID == MENU_ID_ROOT)  /* W292 */
+                orbis_reset_mode(hwnd);
+            else if (mii.wID == MENU_ID_WALLPAPER)  /* OrbisTop */
+                orbis_background_dialog(NULL);''','Change Wallpaper command.')
+revise('startmenu.c','''    case WM_MEASUREITEM:
+        ((MEASUREITEMSTRUCT*)lparam)->itemWidth = GetSystemMetrics(SM_CXSMICON) + 5;
+        ((MEASUREITEMSTRUCT*)lparam)->itemHeight = GetSystemMetrics(SM_CYSMICON);
+        return TRUE;''','''    case WM_MEASUREITEM:
+        ((MEASUREITEMSTRUCT*)lparam)->itemWidth = GetSystemMetrics(SM_CXSMICON) + 5;
+        /* OrbisTop: 38 px rows (36 + 2) give the Start menu its ~440 px height */
+        ((MEASUREITEMSTRUCT*)lparam)->itemHeight = 36;
+        return TRUE;''','Windows 11 Start menu row height.')
+revise('startmenu.c','''    WCHAR label[64];
+
+    orbis_shell_mark( 100 );''','''    WCHAR label[64], *padded;
+    int menu_x;
+
+    orbis_shell_mark( 100 );''','Padded labels and centred menu position.')
+revise('startmenu.c','''    LoadStringW(NULL, IDS_RUN, label, ARRAY_SIZE(label));
+    mii.cbSize = sizeof(mii);
+    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+    mii.dwTypeData = label;
+    mii.hbmpItem = HBMMENU_CALLBACK;
+    mii.wID = MENU_ID_RUN;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);''','''    LoadStringW(NULL, IDS_RUN, label, ARRAY_SIZE(label));
+    padded = start_padded_label(label);
+    mii.cbSize = sizeof(mii);
+    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+    mii.dwTypeData = padded ? padded : label;
+    mii.hbmpItem = HBMMENU_CALLBACK;
+    mii.wID = MENU_ID_RUN;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+    free(padded);''','Padded Run item.')
+revise('startmenu.c','''    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+    mii.dwTypeData = (WCHAR *)L"Open Steam Client";
+    mii.hbmpItem = HBMMENU_CALLBACK;
+    mii.wID = MENU_ID_STEAM;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+
+    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+    mii.dwTypeData = (WCHAR *)L"Steam Big Picture";
+    mii.hbmpItem = HBMMENU_CALLBACK;
+    mii.wID = MENU_ID_BIGPICTURE;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);''','''    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+    mii.dwTypeData = (WCHAR *)L"Open Steam Client";
+    mii.hbmpItem = HBMMENU_CALLBACK;
+    mii.wID = MENU_ID_STEAM;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+
+    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+    mii.dwTypeData = (WCHAR *)L"Steam Big Picture";
+    mii.hbmpItem = HBMMENU_CALLBACK;
+    mii.wID = MENU_ID_BIGPICTURE;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+
+    /* OrbisTop: an obvious way to change the desktop wallpaper (W304's dialog) */
+    padded = start_padded_label(L"Change Wallpaper...");
+    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+    mii.dwTypeData = padded ? padded : (WCHAR *)L"Change Wallpaper...";
+    mii.hbmpItem = HBMMENU_CALLBACK;
+    mii.wID = MENU_ID_WALLPAPER;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+    free(padded);''','Change Wallpaper item in Start.')
+revise('startmenu.c','''    if (orbis_root_mode() >= 0)  /* W292: the other mode; not offered when the mode is unknown */
+    {
+        mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+        mii.dwTypeData = (WCHAR *)(orbis_root_mode() ? L"Reset as Sandbox" : L"Reset as Root");
+        mii.hbmpItem = HBMMENU_CALLBACK;
+        mii.wID = MENU_ID_ROOT;
+        InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+    }
+
+    LoadStringW(NULL, IDS_EXIT_LABEL, label, ARRAY_SIZE(label));
+    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+    mii.dwTypeData = label;
+    mii.hbmpItem = HBMMENU_CALLBACK;
+    mii.wID = MENU_ID_EXIT;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);''','''    if (orbis_root_mode() >= 0)  /* W292: the other mode; not offered when the mode is unknown */
+    {
+        padded = start_padded_label(orbis_root_mode() ? L"Reset as Sandbox" : L"Reset as Root");
+        mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+        mii.dwTypeData = padded ? padded : (WCHAR *)L"Reset as Root";
+        mii.hbmpItem = HBMMENU_CALLBACK;
+        mii.wID = MENU_ID_ROOT;
+        InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+        free(padded);
+    }
+
+    LoadStringW(NULL, IDS_EXIT_LABEL, label, ARRAY_SIZE(label));
+    padded = start_padded_label(label);
+    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+    mii.dwTypeData = padded ? padded : label;
+    mii.hbmpItem = HBMMENU_CALLBACK;
+    mii.wID = MENU_ID_EXIT;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+    free(padded);''','Padded Reset and Exit items.')
+revise('startmenu.c','''    orbis_shell_mark( 105 );
+    if (!TrackPopupMenuEx(root_menu.menuhandle,
+        TPM_LEFTALIGN|TPM_BOTTOMALIGN|TPM_VERTICAL,
+        rc.left, rc.top, hwnd, &tpm))''','''    orbis_shell_mark( 105 );
+    menu_x = max( 0, (GetSystemMetrics( SM_CXSCREEN ) - 360) / 2 );  /* OrbisTop: centred */
+    if (!TrackPopupMenuEx(root_menu.menuhandle,
+        TPM_LEFTALIGN|TPM_BOTTOMALIGN|TPM_VERTICAL,
+        menu_x, rc.top, hwnd, &tpm))''','Centred Start menu above the taskbar.')
+
 # The pinned build's own commands for the explorer objects and link, from make -n.
 registry_worker=ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'
 shutil.copyfile(registry_worker,overlay/registry_worker.name)

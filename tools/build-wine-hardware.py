@@ -1206,10 +1206,17 @@ system_reg.write_text(system_text)
 # registry, and full-window dragging, now that the compositor moves windows without a repaint.
 # W170: a CC0 photograph instead (out/wallpaper-cc0, source and conversion in its manifest), same
 # name and format, so the registry and ps5drv's WINE_PS5_WALLPAPER stay as they are.
-wallpaper=json.loads((ROOT/'out/wallpaper-cc0/manifest.json').read_text())['wallpaper']
-copy_verified(ROOT/'out/wallpaper-cc0'/wallpaper['path'],prefix/'drive_c/windows/orbis-hills.bmp',wallpaper['sha256'])
-# W292: more wallpapers to choose from (the desktop's right-click menu > Wallpaper lists the BMPs in
-# C:\windows), drawn by tools/make-wallpaper-set.py; the default stays orbis-hills.bmp.
+# OrbisTop: the default is the 1280x720 dark gradient/grid wallpaper (same filename as before, so
+# registry and WINE_PS5_WALLPAPER stay unchanged), plus the 1920x1080 variant in C:\windows for the
+# wallpaper picker.
+dark_wallpapers=json.loads((ROOT/'out/wallpaper-dark/manifest.json').read_text())['wallpapers']
+dark_720=next(item for item in dark_wallpapers if item['path']=='orbis-dark-720.bmp')
+copy_verified(ROOT/'out/wallpaper-dark'/dark_720['path'],prefix/'drive_c/windows/orbis-hills.bmp',dark_720['sha256'])
+for item in dark_wallpapers:
+    if item['path']!='orbis-dark-720.bmp':
+        copy_verified(ROOT/'out/wallpaper-dark'/item['path'],prefix/'drive_c/windows'/item['path'],item['sha256'])
+# W292: more wallpapers to choose from (the wallpaper picker lists the BMPs in C:\windows),
+# drawn by tools/make-wallpaper-set.py; the default stays orbis-hills.bmp.
 wallpaper_set=json.loads((ROOT/'out/wallpaper-set/manifest.json').read_text())
 for item in wallpaper_set['wallpapers']:
     copy_verified(ROOT/'out/wallpaper-set'/item['path'],prefix/'drive_c/windows'/item['path'],item['sha256'])
@@ -1296,14 +1303,16 @@ for exe,mode in (('GTAIV.exe','guest'),('gta4Browser.exe','separate'),('manhunt.
 # W045: a dark scheme through the system colours (the prefix's Colors key is empty, so Wine
 # used its classic grey). Light text on every dark face: buttons and taskbar, menus,
 # captions, windows, tooltips; blue selection with white text.
-DARK={'ActiveBorder':'45 45 48','ActiveTitle':'0 90 158','AppWorkspace':'30 30 30','Background':'0 0 0',
-      'ButtonAlternateFace':'45 45 48','ButtonDkShadow':'10 10 10','ButtonFace':'45 45 48','ButtonHilight':'90 90 95',
-      'ButtonLight':'70 70 74','ButtonShadow':'25 25 28','ButtonText':'235 235 235','GradientActiveTitle':'0 120 215',
-      'GradientInactiveTitle':'70 70 74','GrayText':'140 140 140','Hilight':'0 120 215','HilightText':'255 255 255',
-      'HotTrackingColor':'80 160 255','InactiveBorder':'45 45 48','InactiveTitle':'60 60 64','InactiveTitleText':'190 190 190',
-      'InfoText':'235 235 235','InfoWindow':'50 50 54','Menu':'38 38 40','MenuBar':'38 38 40','MenuHilight':'0 120 215',
-      'MenuText':'235 235 235','Scrollbar':'55 55 58','TitleText':'255 255 255','Window':'30 30 30',
-      'WindowFrame':'10 10 10','WindowText':'235 235 235'}
+# OrbisTop: Windows 11 dark scheme. Flat 30 px captions, 40 px taskbar and menus share the
+# near-black surface; the accent is Windows blue, with light text on every dark face.
+DARK={'ActiveBorder':'55 55 55','ActiveTitle':'32 32 32','AppWorkspace':'24 24 24','Background':'24 24 24',
+      'ButtonAlternateFace':'45 45 45','ButtonDkShadow':'15 15 15','ButtonFace':'45 45 45','ButtonHilight':'70 70 70',
+      'ButtonLight':'55 55 55','ButtonShadow':'30 30 30','ButtonText':'240 240 240','GradientActiveTitle':'32 32 32',
+      'GradientInactiveTitle':'32 32 32','GrayText':'140 140 140','Hilight':'0 120 215','HilightText':'255 255 255',
+      'HotTrackingColor':'80 160 255','InactiveBorder':'55 55 55','InactiveTitle':'32 32 32','InactiveTitleText':'200 200 200',
+      'InfoText':'240 240 240','InfoWindow':'32 32 32','Menu':'24 24 24','MenuBar':'24 24 24','MenuHilight':'0 120 215',
+      'MenuText':'240 240 240','Scrollbar':'45 45 45','TitleText':'240 240 240','Window':'32 32 32',
+      'WindowFrame':'55 55 55','WindowText':'240 240 240'}
 colours=text.index('[Control Panel\\\\Colors]');colours=text.index('\n',text.index('#time=',colours))+1
 # W303: a prefix made from the closure alone already has Wine's default colours there; they are replaced
 colours_end=text.index('\n[',colours-1)+1 if '\n[' in text[colours-1:] else len(text)
@@ -1342,9 +1351,10 @@ text=orbis_profile(text,'user.reg')
 metrics_key='[Control Panel\\\\Desktop\\\\WindowMetrics]'
 metrics_at=text.index(metrics_key);metrics_body=text.index('\n',text.index('#time=',metrics_at))+1
 metrics_end=text.index('\n[',metrics_body-1)+1
+# OrbisTop: 30 px flat titlebars (30 * 15 twips at 96 dpi), 20 px menu rows, left-aligned 80 px icon grid.
 text=text[:metrics_body]+''.join('"%s"="%s"\n'%item for item in (
-    ('BorderWidth','-15'),('CaptionHeight','-270'),('CaptionWidth','-270'),('IconSpacing','-1125'),('IconTitleWrap','1'),
-    ('IconVerticalSpacing','-1125'),('MenuHeight','-270'),('MenuWidth','-270'),('PaddedBorderWidth','0'),('ScrollHeight','-240'),
+    ('BorderWidth','-15'),('CaptionHeight','-450'),('CaptionWidth','-450'),('IconSpacing','-1200'),('IconTitleWrap','1'),
+    ('IconVerticalSpacing','-1200'),('MenuHeight','-300'),('MenuWidth','-300'),('PaddedBorderWidth','0'),('ScrollHeight','-240'),
     ('ScrollWidth','-240'),('SmCaptionHeight','-225'),('SmCaptionWidth','-225')))+'\n'+text[metrics_end:]
 # W303: the HKCU part of the W261 modules' registration the sealed user.reg lacks (urlmon's Internet Settings),
 # from tools/stage-wine-i386.py, as its system.reg.add above
@@ -1352,6 +1362,8 @@ if 'user_registry' in wow32:
     wow32_user_reg=ROOT/'out/wine-i386'/wow32['user_registry']['path']
     if sha(wow32_user_reg)!=wow32['user_registry']['sha256']:raise SystemExit('W261 user registry differs from its manifest')
     text+=wow32_user_reg.read_text()
+# OrbisTop: ClearType on, standard gamma; Tahoma is the staged sans-serif (tools/wine_fonts.py).
+text+='\n[Control Panel\\\\Desktop]\n"FontSmoothing"="2"\n"FontSmoothingType"="2"\n"FontSmoothingGamma"="1400"\n"FontSmoothingOrientation"="1"\n'
 user_reg.write_text(text)
 # W048: Wine runs on hardware as user "orbis" (native/wine_boot.c), but the prefix was made
 # on the host for another user, so C:\users\orbis (the user's Start menu, AppData) did
@@ -1720,7 +1732,8 @@ OBSOLETE_ROOTS=('wine-prefix/','wine/lib/wine/')  # the same roots native/hw_ins
 for path in obsolete_files:
     if not path.startswith(OBSOLETE_ROOTS) or '..' in path.split('/') or path in runtime_files:
         raise SystemExit('obsolete file must be an unshipped wine-prefix or wine/lib/wine path: '+path)
-user_reg_reset=[]   # CONSOLE_OWNED keys this build takes from its own user.reg once (tools/console_state.py)
+# OrbisTop: apply the dark palette and flat 30 px titlebars once over an existing console profile.
+user_reg_reset=['control panel\\colors','control panel\\desktop\\windowmetrics']
 # alpha-1: the runtime travels inside OrbisDesk.pkg as /app0/runtime, and the launcher installs it into
 # /data on the first start of each build (native/hw_install.c), with install.json as its contract:
 # the same rules tools/upload-hardware.py applies over FTP. --runtime-outside-package keeps the old
